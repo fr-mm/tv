@@ -474,10 +474,11 @@ function Start-InteractiveRemote {
     Write-Host 'Arrow Keys .. Navigate'
     Write-Host 'Enter ....... Select'
     Write-Host 'Backspace ... Back'
-    Write-Host 'Esc / H ..... Home'
+    Write-Host 'H ........... Home'
     Write-Host 'Space ....... Play/Pause'
     Write-Host '+ / - ....... Vol Up/Down'
-    Write-Host 'Q ........... Quit'
+    Write-Host 'T ........... Type Mode'
+    Write-Host 'Esc ......... Quit'
     Write-Host ''
 
     $running = $true
@@ -493,9 +494,8 @@ function Start-InteractiveRemote {
             'RightArrow' { $rokuKey = 'Right'; $label = 'Right' }
             'Enter' { $rokuKey = 'Select'; $label = 'Select' }
             'Backspace' { $rokuKey = 'Back'; $label = 'Back' }
-            'Escape' { $rokuKey = 'Home'; $label = 'Home' }
+            'Escape' { $running = $false; $label = 'Quit' }
             'Spacebar' { $rokuKey = 'Play'; $label = 'Play/Pause' }
-            'Q' { $running = $false; $label = 'Quit' }
             'H' { $rokuKey = 'Home'; $label = 'Home' }
             'P' { $rokuKey = 'Power'; $label = 'Power' }
             'M' { $rokuKey = 'VolumeMute'; $label = 'Mute' }
@@ -508,6 +508,36 @@ function Start-InteractiveRemote {
                 elseif ($key.KeyChar -eq '-') {
                     $rokuKey = 'VolumeDown'
                     $label = 'Vol-'
+                }
+                elseif ($key.KeyChar -eq 't' -or $key.KeyChar -eq 'T') {
+                    Write-Host "`r[TYPE MODE] Type text (Esc to exit)...          " -ForegroundColor Yellow
+                    while ($true) {
+                        $tKey = [System.Console]::ReadKey($true)
+                        if ($tKey.Key -eq 'Escape') {
+                            Write-Host "`r[REMOTE MODE] Resumed.                          " -ForegroundColor Magenta
+                            break
+                        }
+                        
+                        if ($tKey.Key -eq 'Enter') {
+                            Send-Key 'Select' | Out-Null
+                            Write-Host "`r`n> " -NoNewline -ForegroundColor Yellow
+                            continue
+                        }
+                        
+                        if ($tKey.Key -eq 'Backspace') {
+                            Send-Key 'Backspace' | Out-Null
+                            Write-Host "`b `b" -NoNewline
+                            continue
+                        }
+
+                        $char = $tKey.KeyChar
+                        if ($char -ne 0) {
+                            Write-Host $char -NoNewline
+                            $encoded = [System.Uri]::EscapeDataString($char)
+                            Send-Key "Lit_$encoded" | Out-Null
+                        }
+                    }
+                    continue
                 }
             }
         }
