@@ -1,0 +1,321 @@
+<#
+.SYNOPSIS
+    Roku TV Remote Control CLI for PowerShell
+.DESCRIPTION
+    Control your Philco Roku TV over the local network using the
+    Roku External Control Protocol (ECP).
+.NOTES
+    Author : Chico
+    Version: 1.2
+    Requires: PowerShell 5.1+, Roku TV with 'Control by mobile apps' enabled
+#>
+
+param(
+    [Parameter(Position = 0)]
+    [string]$Command,
+
+    [Parameter(Position = 1, ValueFromRemainingArguments)]
+    [string[]]$Args
+)
+
+# -- Configuration --
+$TV_IP   = '192.168.18.7'
+$TV_PORT = 8060
+$BASE    = "http://$($TV_IP):$($TV_PORT)"
+
+# -- Colors & Formatting --
+function Write-Banner {
+    Write-Host 'ROKU TV REMOTE v1.2 - Philco Roku TV Controller' -ForegroundColor Cyan
+}
+
+function Write-Success { param([string]$msg) Write-Host "OK: $msg" -ForegroundColor Green }
+function Write-Info    { param([string]$msg) Write-Host "INFO: $msg" -ForegroundColor DarkCyan }
+function Write-Warn    { param([string]$msg) Write-Host "WARN: $msg" -ForegroundColor Yellow }
+function Write-Err     { param([string]$msg) Write-Host "ERR: $msg" -ForegroundColor Red }
+
+# -- HTTP Helpers --
+function Send-Key {
+    param([string]$Key)
+    try {
+        Invoke-WebRequest -Uri "$BASE/keypress/$Key" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
+        return $true
+    } catch {
+        Write-Err "Failed to send key '$Key': $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Get-RokuData {
+    param([string]$Endpoint)
+    try {
+        $response = Invoke-WebRequest -Uri "$BASE$Endpoint" -UseBasicParsing -TimeoutSec 5
+        return ([xml]$response.Content)
+    } catch {
+        Write-Err "Failed to query '$Endpoint': $($_.Exception.Message)"
+        return $null
+    }
+}
+
+# -- Commands --
+
+function Show-Help {
+    Write-Banner
+    Write-Host ''
+    Write-Host 'USAGE:' -ForegroundColor White
+    Write-Host '  .\roku-tv.ps1 <command> [arguments]'
+    Write-Host ''
+    Write-Host 'REMOTE CONTROL:' -ForegroundColor White
+    Write-Host '  up, down, left, right     Navigation'
+    Write-Host '  ok / select               Confirm selection'
+    Write-Host '  back                      Go back'
+    Write-Host '  home                      Home screen'
+    Write-Host '  play / pause              Toggle play/pause'
+    Write-Host '  fwd / rev                 Forward / Rewind'
+    Write-Host '  replay                    Instant replay'
+    Write-Host '  info                      Options / Info'
+    Write-Host ''
+    Write-Host 'POWER and VOLUME:' -ForegroundColor White
+    Write-Host '  power                     Toggle power'
+    Write-Host '  on / off                  Power on / off'
+    Write-Host '  vol+ / vol-               Volume up / down'
+    Write-Host '  mute                      Toggle mute'
+    Write-Host ''
+    Write-Host 'TV and INPUTS:' -ForegroundColor White
+    Write-Host '  hdmi1, hdmi2, hdmi3, hdmi4  Switch HDMI input'
+    Write-Host '  av / av1                  AV input'
+    Write-Host '  tuner                     Tuner input'
+    Write-Host ''
+    Write-Host 'APPS:' -ForegroundColor White
+    Write-Host '  apps                      List installed apps'
+    Write-Host '  launch [name]             Launch an app'
+    Write-Host '  active                    Show active app'
+    Write-Host ''
+    Write-Host 'EXAMPLES:' -ForegroundColor White
+    Write-Host '  .\roku-tv.ps1 power'
+    Write-Host '  .\roku-tv.ps1 launch netflix'
+    Write-Host '  .\roku-tv.ps1 vol+'
+    Write-Host '  .\roku-tv.ps1 remote'
+    Write-Host ''
+}
+
+function Get-DeviceInfo {
+    $xml = Get-RokuData '/query/device-info'
+    if (-not $xml) { return }
+
+    $dev = $xml.'device-info'
+    Write-Host 'DEVICE INFORMATION' -ForegroundColor Cyan
+    
+    $fields = @(
+        @('Model', "$($dev.'friendly-model-name') ($($dev.'model-number'))"),
+        @('Name', $dev.'friendly-device-name'),
+        @('Vendor', $dev.'vendor-name'),
+        @('Serial', $dev.'serial-number'),
+        @('Software', $dev.'software-version'),
+        @('Power State', $dev.'power-mode'),
+        @('Network', $dev.'network-name')
+    )
+
+    foreach ($f in $fields) {
+        if ($f[1]) {
+            Write-Host "$($f[0].PadRight(15)): $($f[1])"
+        }
+    }
+}
+
+function Get-InstalledApps {
+    $xml = Get-RokuData '/query/apps'
+    if (-not $xml) { return }
+
+    $apps = $xml.apps.app
+    Write-Host 'INSTALLED APPS' -ForegroundColor Cyan
+    foreach ($app in $apps) {
+        Write-Host "$($app.id.PadRight(10)) : $($app.'#text')"
+    }
+}
+
+function Start-App {
+    param([string]$AppQuery)
+    
+    if (-not $AppQuery) {
+        Write-Err 'Usage: .\roku-tv.ps1 launch [app-name or app-id]'
+        return
+    }
+
+    if ($AppQuery -match '^\d+$') {
+        try {
+            Invoke-WebRequest -Uri "$BASE/launch/$AppQuery" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
+            Write-Success "Launched app ID: $AppQuery"
+            return
+        } catch {
+            Write-Err "Failed to launch app ID '$AppQuery'"
+            return
+        }
+    }
+
+    $xml = Get-RokuData '/query/apps'
+    if (-not $xml) { return }
+
+    $match = $xml.apps.app | Where-Object { $_.'#text' -like "*$AppQuery*" } | Select-Object -First 1
+
+    if ($match) {
+        try {
+            Invoke-WebRequest -Uri "$BASE/launch/$($match.id)" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
+            Write-Success "Launching: $($match.'#text') (ID: $($match.id))"
+        } catch {
+            Write-Err "Failed to launch '$($match.'#text')'"
+        }
+    } else {
+        Write-Err "No app found matching '$AppQuery'"
+    }
+}
+
+function Get-ActiveApp {
+    $xml = Get-RokuData '/query/active-app'
+    if (-not $xml) { return }
+
+    $app = $xml.'active-app'.app
+    if ($app -and $app.'#text') {
+        Write-Host 'ACTIVE APP' -ForegroundColor Cyan
+        Write-Host "Name : $($app.'#text')"
+        Write-Host "ID   : $($app.id)"
+    } else {
+        Write-Info 'No app currently active (Home screen).'
+    }
+}
+
+function Send-Text {
+    param([string]$Text)
+    
+    if (-not $Text) {
+        Write-Err 'Usage: .\roku-tv.ps1 type [text]'
+        return
+    }
+
+    Write-Info "Typing: $Text"
+    foreach ($char in $Text.ToCharArray()) {
+        $encoded = [System.Uri]::EscapeDataString($char)
+        $success = Send-Key "Lit_$encoded"
+        if (-not $success) {
+            Write-Err "Failed at character '$char'"
+            return
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    Write-Success 'Text typed successfully.'
+}
+
+function Test-TvConnection {
+    try {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $response = Invoke-WebRequest -Uri "$BASE/query/device-info" -UseBasicParsing -TimeoutSec 3
+        $sw.Stop()
+        
+        $xml = [xml]$response.Content
+        $name = $xml.'device-info'.'friendly-device-name'
+        $power = $xml.'device-info'.'power-mode'
+
+        Write-Host 'CONNECTION STATUS' -ForegroundColor Green
+        Write-Host "Status  : Connected"
+        Write-Host "Device  : $name"
+        Write-Host "Power   : $power"
+        Write-Host "Latency : $($sw.ElapsedMilliseconds)ms"
+    } catch {
+        Write-Err "Disconnected: $($_.Exception.Message)"
+    }
+}
+
+function Start-InteractiveRemote {
+    Write-Banner
+    Write-Host 'INTERACTIVE REMOTE MODE' -ForegroundColor Magenta
+    Write-Host 'Arrow Keys .. Navigate'
+    Write-Host 'Enter ....... Select'
+    Write-Host 'Backspace ... Back'
+    Write-Host 'Esc / H ..... Home'
+    Write-Host 'Space ....... Play/Pause'
+    Write-Host '+ / - ....... Vol Up/Down'
+    Write-Host 'Q ........... Quit'
+    Write-Host ''
+
+    $running = $true
+    while ($running) {
+        $key = [System.Console]::ReadKey($true)
+        $rokuKey = $null
+        $label = ''
+
+        switch ($key.Key) {
+            'UpArrow'    { $rokuKey = 'Up';            $label = 'Up' }
+            'DownArrow'  { $rokuKey = 'Down';          $label = 'Down' }
+            'LeftArrow'  { $rokuKey = 'Left';          $label = 'Left' }
+            'RightArrow' { $rokuKey = 'Right';         $label = 'Right' }
+            'Enter'      { $rokuKey = 'Select';        $label = 'Select' }
+            'Backspace'  { $rokuKey = 'Back';          $label = 'Back' }
+            'Escape'     { $rokuKey = 'Home';          $label = 'Home' }
+            'Spacebar'   { $rokuKey = 'Play';          $label = 'Play/Pause' }
+            'Q'          { $running = $false;          $label = 'Quit' }
+            'H'          { $rokuKey = 'Home';          $label = 'Home' }
+            'P'          { $rokuKey = 'Power';         $label = 'Power' }
+            'M'          { $rokuKey = 'VolumeMute';    $label = 'Mute' }
+            'I'          { $rokuKey = 'Info';          $label = 'Info' }
+            default {
+                if ($key.KeyChar -eq '+' -or $key.KeyChar -eq '=') {
+                    $rokuKey = 'VolumeUp'
+                    $label = 'Vol+'
+                } elseif ($key.KeyChar -eq '-') {
+                    $rokuKey = 'VolumeDown'
+                    $label = 'Vol-'
+                }
+            }
+        }
+
+        if (-not $running) {
+            Write-Host "`r"
+            Write-Success 'Exiting interactive remote.'
+            break
+        }
+
+        if ($rokuKey) {
+            Write-Host "`r$label          " -NoNewline -ForegroundColor Cyan
+            Send-Key $rokuKey | Out-Null
+        }
+    }
+}
+
+# -- Main Command Router --
+
+$keyMap = @{
+    'up'       = 'Up'; 'down' = 'Down'; 'left' = 'Left'; 'right' = 'Right'
+    'ok'       = 'Select'; 'select' = 'Select'; 'enter' = 'Select'
+    'back'     = 'Back'; 'home' = 'Home'
+    'play'     = 'Play'; 'pause' = 'Play'
+    'fwd'      = 'Fwd'; 'rev' = 'Rev'
+    'replay'   = 'InstantReplay'
+    'info'     = 'Info'; 'power' = 'Power'
+    'on'       = 'PowerOn'; 'off' = 'PowerOff'
+    'vol+'     = 'VolumeUp'; 'vol-' = 'VolumeDown'
+    'mute'     = 'VolumeMute'; 'hdmi1' = 'InputHDMI1'
+    'hdmi2'    = 'InputHDMI2'; 'hdmi3' = 'InputHDMI3'
+    'hdmi4'    = 'InputHDMI4'; 'av' = 'InputAV1'
+    'tuner'    = 'InputTuner'
+}
+
+$cmd = if ($Command) { $Command.ToLower() } else { '' }
+
+switch ($cmd) {
+    ''            { Show-Help }
+    'help'        { Show-Help }
+    'info'        { Get-DeviceInfo }
+    'apps'        { Get-InstalledApps }
+    'active'      { Get-ActiveApp }
+    'status'      { Test-TvConnection }
+    'remote'      { Start-InteractiveRemote }
+    'launch'      { Start-App ($Args -join ' ') }
+    'type'        { Send-Text ($Args -join ' ') }
+    default {
+        if ($keyMap.ContainsKey($cmd)) {
+            $rokuKey = $keyMap[$cmd]
+            if (Send-Key $rokuKey) { Write-Success "Sent: $rokuKey" }
+        } else {
+            Write-Err "Unknown command: '$cmd'"
+        }
+    }
+}
