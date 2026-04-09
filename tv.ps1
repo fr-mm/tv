@@ -20,17 +20,45 @@ param(
 
 # -- Configuration --
 $CONFIG_FILE = Join-Path $env:USERPROFILE '.tv-config'
+$ALIASES_FILE = Join-Path $env:USERPROFILE '.tv-aliases'
 $TV_PORT = 8060
+
+function Get-TvAliases {
+    if (Test-Path $ALIASES_FILE) {
+        return (Get-Content $ALIASES_FILE -Raw | ConvertFrom-Json)
+    }
+    return @{}
+}
+
+function Save-TvAliases {
+    param($Aliases)
+    $Aliases | ConvertTo-Json | Set-Content -Path $ALIASES_FILE
+}
+
+function Resolve-TvIp {
+    param([string]$Value)
+    # If it looks like an IP, return as-is
+    if ($Value -match '^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$') {
+        return $Value
+    }
+    # Otherwise look up alias
+    $aliases = Get-TvAliases
+    $ip = $aliases.$Value
+    if ($ip) { return $ip }
+    return $null
+}
 
 if (Test-Path $CONFIG_FILE) {
     $TV_IP = (Get-Content $CONFIG_FILE -Raw).Trim()
-} else {
+}
+else {
     $TV_IP = $null
 }
 
 if ($TV_IP) {
     $BASE = "http://$($TV_IP):$($TV_PORT)"
-} else {
+}
+else {
     $BASE = $null
 }
 
@@ -83,7 +111,8 @@ function Show-Help {
     Write-Host ''
     if ($TV_IP) {
         Write-Host "Connected to: $TV_IP" -ForegroundColor Green
-    } else {
+    }
+    else {
         Write-Host 'No TV connected. Run: tv connect [IP]' -ForegroundColor Yellow
     }
     Write-Host ''
@@ -117,7 +146,10 @@ function Show-Help {
     Write-Host '  active                    Show active app'
     Write-Host ''
     Write-Host 'SYSTEM:' -ForegroundColor White
-    Write-Host '  connect [IP]              Connect to a TV by IP'
+    Write-Host '  connect [IP or alias]     Connect to a TV'
+    Write-Host '  alias [name] [IP]         Save a named TV'
+    Write-Host '  alias remove [name]       Remove a saved TV'
+    Write-Host '  alias                     List saved TVs'
     Write-Host '  status                    Check TV connectivity'
     Write-Host '  info                      Device information'
     Write-Host '  remote                    Interactive remote mode'
@@ -351,12 +383,16 @@ switch ($cmd) {
     '' { Show-Help }
     'help' { Show-Help }
     'connect' {
-        $ip = $Args -join ''
-        if (-not $ip) {
-            Write-Err 'Usage: tv connect [IP]'
+        $target = $Args -join ''
+        if (-not $target) {
+            Write-Err 'Usage: tv connect [IP or alias]'
             break
         }
-        # Test connection before saving
+        $ip = Resolve-TvIp $target
+        if (-not $ip) {
+            Write-Err "Unknown alias '$target'. Use 'tv alias' to list saved TVs."
+            break
+        }
         try {
             $response = Invoke-WebRequest -Uri "http://$($ip):$($TV_PORT)/query/device-info" -UseBasicParsing -TimeoutSec 3
             $xml = [xml]$response.Content
@@ -368,6 +404,50 @@ switch ($cmd) {
             Write-Err "Could not reach a Roku TV at $ip"
         }
     }
+    'alias' {
+        $sub = if ($Args -and $Args.Count -gt 0) { $Args[0] } else { $null }
+
+        if ($sub -eq 'remove') {
+            $aliasName = if ($Args.Count -gt 1) { $Args[1] } else { $null }
+            if (-not $aliasName) {
+                Write-Err 'Usage: tv alias remove [name]'
+                break
+            }
+            $aliases = Get-TvAliases
+            if ($aliases.$aliasName) {
+                $aliases.PSObject.Properties.Remove($aliasName)
+                Save-TvAliases $aliases
+                Write-Success "Removed alias '$aliasName'."
+            }
+            else {
+                Write-Err "Alias '$aliasName' not found."
+            }
+            break
+        }
+
+        # tv alias [name] [ip]
+        if ($sub -and $Args.Count -ge 2) {
+            $aliasName = $Args[0]
+            $aliasIp = $Args[1]
+            $aliases = Get-TvAliases
+            $aliases | Add-Member -NotePropertyName $aliasName -NotePropertyValue $aliasIp -Force
+            Save-TvAliases $aliases
+            Write-Success "Saved alias '$aliasName' -> $aliasIp"
+            break
+        }
+
+        # tv alias (list all)
+        $aliases = Get-TvAliases
+        $props = $aliases.PSObject.Properties | Where-Object { $_.MemberType -eq 'NoteProperty' }
+        if ($props) {
+            foreach ($p in $props) {
+                Write-Host "$($p.Name.PadRight(15)) : $($p.Value)"
+            }
+        }
+        else {
+            Write-Info 'No aliases saved. Use: tv alias [name] [IP]'
+        }
+    }
     'info' { Get-DeviceInfo }
     'apps' { Get-InstalledApps }
     'active' { Get-ActiveApp }
@@ -376,7 +456,7 @@ switch ($cmd) {
     'launch' { Start-App ($Args -join ' ') }
     'type' { Send-Text ($Args -join ' ') }
     'vol+' {
-        $steps = if ($Args-and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        $steps = if ($Args -and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
         Invoke-VolumeSteps -Key 'VolumeUp' -Steps $steps
     }
     'vol-' {
