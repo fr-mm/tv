@@ -19,9 +19,9 @@ param(
 )
 
 # -- Configuration --
-$TV_IP   = '192.168.18.7'
+$TV_IP = '192.168.18.7'
 $TV_PORT = 8060
-$BASE    = "http://$($TV_IP):$($TV_PORT)"
+$BASE = "http://$($TV_IP):$($TV_PORT)"
 
 # -- Colors & Formatting --
 function Write-Banner {
@@ -29,9 +29,9 @@ function Write-Banner {
 }
 
 function Write-Success { param([string]$msg) Write-Host "OK: $msg" -ForegroundColor Green }
-function Write-Info    { param([string]$msg) Write-Host "INFO: $msg" -ForegroundColor DarkCyan }
-function Write-Warn    { param([string]$msg) Write-Host "WARN: $msg" -ForegroundColor Yellow }
-function Write-Err     { param([string]$msg) Write-Host "ERR: $msg" -ForegroundColor Red }
+function Write-Info { param([string]$msg) Write-Host "INFO: $msg" -ForegroundColor DarkCyan }
+function Write-Warn { param([string]$msg) Write-Host "WARN: $msg" -ForegroundColor Yellow }
+function Write-Err { param([string]$msg) Write-Host "ERR: $msg" -ForegroundColor Red }
 
 # -- HTTP Helpers --
 function Send-Key {
@@ -39,7 +39,8 @@ function Send-Key {
     try {
         Invoke-WebRequest -Uri "$BASE/keypress/$Key" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
         return $true
-    } catch {
+    }
+    catch {
         Write-Err "Failed to send key '$Key': $($_.Exception.Message)"
         return $false
     }
@@ -50,7 +51,8 @@ function Get-RokuData {
     try {
         $response = Invoke-WebRequest -Uri "$BASE$Endpoint" -UseBasicParsing -TimeoutSec 5
         return ([xml]$response.Content)
-    } catch {
+    }
+    catch {
         Write-Err "Failed to query '$Endpoint': $($_.Exception.Message)"
         return $null
     }
@@ -89,12 +91,6 @@ function Show-Help {
     Write-Host '  apps                      List installed apps'
     Write-Host '  launch [name]             Launch an app'
     Write-Host '  active                    Show active app'
-    Write-Host ''
-    Write-Host 'EXAMPLES:' -ForegroundColor White
-    Write-Host '  tv power'
-    Write-Host '  tv launch netflix'
-    Write-Host '  tv vol+'
-    Write-Host '  tv remote'
     Write-Host ''
 }
 
@@ -146,7 +142,8 @@ function Start-App {
             Invoke-WebRequest -Uri "$BASE/launch/$AppQuery" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
             Write-Success "Launched app ID: $AppQuery"
             return
-        } catch {
+        }
+        catch {
             Write-Err "Failed to launch app ID '$AppQuery'"
             return
         }
@@ -161,10 +158,12 @@ function Start-App {
         try {
             Invoke-WebRequest -Uri "$BASE/launch/$($match.id)" -Method Post -UseBasicParsing -TimeoutSec 5 | Out-Null
             Write-Success "Launching: $($match.'#text') (ID: $($match.id))"
-        } catch {
+        }
+        catch {
             Write-Err "Failed to launch '$($match.'#text')'"
         }
-    } else {
+    }
+    else {
         Write-Err "No app found matching '$AppQuery'"
     }
 }
@@ -178,7 +177,8 @@ function Get-ActiveApp {
         Write-Host 'ACTIVE APP' -ForegroundColor Cyan
         Write-Host "Name : $($app.'#text')"
         Write-Host "ID   : $($app.id)"
-    } else {
+    }
+    else {
         Write-Info 'No app currently active (Home screen).'
     }
 }
@@ -219,7 +219,8 @@ function Test-TvConnection {
         Write-Host "Device  : $name"
         Write-Host "Power   : $power"
         Write-Host "Latency : $($sw.ElapsedMilliseconds)ms"
-    } catch {
+    }
+    catch {
         Write-Err "Disconnected: $($_.Exception.Message)"
     }
 }
@@ -243,24 +244,25 @@ function Start-InteractiveRemote {
         $label = ''
 
         switch ($key.Key) {
-            'UpArrow'    { $rokuKey = 'Up';            $label = 'Up' }
-            'DownArrow'  { $rokuKey = 'Down';          $label = 'Down' }
-            'LeftArrow'  { $rokuKey = 'Left';          $label = 'Left' }
-            'RightArrow' { $rokuKey = 'Right';         $label = 'Right' }
-            'Enter'      { $rokuKey = 'Select';        $label = 'Select' }
-            'Backspace'  { $rokuKey = 'Back';          $label = 'Back' }
-            'Escape'     { $rokuKey = 'Home';          $label = 'Home' }
-            'Spacebar'   { $rokuKey = 'Play';          $label = 'Play/Pause' }
-            'Q'          { $running = $false;          $label = 'Quit' }
-            'H'          { $rokuKey = 'Home';          $label = 'Home' }
-            'P'          { $rokuKey = 'Power';         $label = 'Power' }
-            'M'          { $rokuKey = 'VolumeMute';    $label = 'Mute' }
-            'I'          { $rokuKey = 'Info';          $label = 'Info' }
+            'UpArrow' { $rokuKey = 'Up'; $label = 'Up' }
+            'DownArrow' { $rokuKey = 'Down'; $label = 'Down' }
+            'LeftArrow' { $rokuKey = 'Left'; $label = 'Left' }
+            'RightArrow' { $rokuKey = 'Right'; $label = 'Right' }
+            'Enter' { $rokuKey = 'Select'; $label = 'Select' }
+            'Backspace' { $rokuKey = 'Back'; $label = 'Back' }
+            'Escape' { $rokuKey = 'Home'; $label = 'Home' }
+            'Spacebar' { $rokuKey = 'Play'; $label = 'Play/Pause' }
+            'Q' { $running = $false; $label = 'Quit' }
+            'H' { $rokuKey = 'Home'; $label = 'Home' }
+            'P' { $rokuKey = 'Power'; $label = 'Power' }
+            'M' { $rokuKey = 'VolumeMute'; $label = 'Mute' }
+            'I' { $rokuKey = 'Info'; $label = 'Info' }
             default {
                 if ($key.KeyChar -eq '+' -or $key.KeyChar -eq '=') {
                     $rokuKey = 'VolumeUp'
                     $label = 'Vol+'
-                } elseif ($key.KeyChar -eq '-') {
+                }
+                elseif ($key.KeyChar -eq '-') {
                     $rokuKey = 'VolumeDown'
                     $label = 'Vol-'
                 }
@@ -283,38 +285,39 @@ function Start-InteractiveRemote {
 # -- Main Command Router --
 
 $keyMap = @{
-    'up'       = 'Up'; 'down' = 'Down'; 'left' = 'Left'; 'right' = 'Right'
-    'ok'       = 'Select'; 'select' = 'Select'; 'enter' = 'Select'
-    'back'     = 'Back'; 'home' = 'Home'
-    'play'     = 'Play'; 'pause' = 'Play'
-    'fwd'      = 'Fwd'; 'rev' = 'Rev'
-    'replay'   = 'InstantReplay'
-    'info'     = 'Info'; 'power' = 'Power'
-    'on'       = 'PowerOn'; 'off' = 'PowerOff'
-    'vol+'     = 'VolumeUp'; 'vol-' = 'VolumeDown'
-    'mute'     = 'VolumeMute'; 'hdmi1' = 'InputHDMI1'
-    'hdmi2'    = 'InputHDMI2'; 'hdmi3' = 'InputHDMI3'
-    'hdmi4'    = 'InputHDMI4'; 'av' = 'InputAV1'
-    'tuner'    = 'InputTuner'
+    'up' = 'Up'; 'down' = 'Down'; 'left' = 'Left'; 'right' = 'Right'
+    'ok' = 'Select'; 'select' = 'Select'; 'enter' = 'Select'
+    'back' = 'Back'; 'home' = 'Home'
+    'play' = 'Play'; 'pause' = 'Play'
+    'fwd' = 'Fwd'; 'rev' = 'Rev'
+    'replay' = 'InstantReplay'
+    'info' = 'Info'; 'power' = 'Power'
+    'on' = 'PowerOn'; 'off' = 'PowerOff'
+    'vol+' = 'VolumeUp'; 'vol-' = 'VolumeDown'
+    'mute' = 'VolumeMute'; 'hdmi1' = 'InputHDMI1'
+    'hdmi2' = 'InputHDMI2'; 'hdmi3' = 'InputHDMI3'
+    'hdmi4' = 'InputHDMI4'; 'av' = 'InputAV1'
+    'tuner' = 'InputTuner'
 }
 
 $cmd = if ($Command) { $Command.ToLower() } else { '' }
 
 switch ($cmd) {
-    ''            { Show-Help }
-    'help'        { Show-Help }
-    'info'        { Get-DeviceInfo }
-    'apps'        { Get-InstalledApps }
-    'active'      { Get-ActiveApp }
-    'status'      { Test-TvConnection }
-    'remote'      { Start-InteractiveRemote }
-    'launch'      { Start-App ($Args -join ' ') }
-    'type'        { Send-Text ($Args -join ' ') }
+    '' { Show-Help }
+    'help' { Show-Help }
+    'info' { Get-DeviceInfo }
+    'apps' { Get-InstalledApps }
+    'active' { Get-ActiveApp }
+    'status' { Test-TvConnection }
+    'remote' { Start-InteractiveRemote }
+    'launch' { Start-App ($Args -join ' ') }
+    'type' { Send-Text ($Args -join ' ') }
     default {
         if ($keyMap.ContainsKey($cmd)) {
             $rokuKey = $keyMap[$cmd]
             if (Send-Key $rokuKey) { Write-Success "Sent: $rokuKey" }
-        } else {
+        }
+        else {
             Write-Err "Unknown command: '$cmd'"
         }
     }
