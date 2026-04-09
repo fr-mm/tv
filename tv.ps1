@@ -231,11 +231,9 @@ function Invoke-VolumeSteps {
     if ($Steps -le 0) { $Steps = 1 }
     if ($Steps -gt 50) { $Steps = 50 } # cap at 50 to prevent runaways
 
-    Write-Info "Sending $Key $Steps times..."
     for ($i = 0; $i -lt $Steps; $i++) {
         Invoke-WebRequest -Uri "$BASE/keypress/$Key" -Method Post -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
     }
-    Write-Success "Volume adjusted."
 }
 
 function Start-InteractiveRemote {
@@ -330,13 +328,21 @@ switch ($cmd) {
         Invoke-VolumeSteps -Key 'VolumeUp' -Steps $steps
     }
     'vol-' {
-        $steps = if ($Args-and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        $steps = if ($Args -and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        Invoke-VolumeSteps -Key 'VolumeDown' -Steps $steps
+    }
+    '+' {
+        $steps = if ($Args -and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        Invoke-VolumeSteps -Key 'VolumeUp' -Steps $steps
+    }
+    '-' {
+        $steps = if ($Args -and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
         Invoke-VolumeSteps -Key 'VolumeDown' -Steps $steps
     }
     default {
         if ($keyMap.ContainsKey($cmd)) {
             $rokuKey = $keyMap[$cmd]
-            if (Send-Key $rokuKey) { Write-Success "Sent: $rokuKey" }
+            $null = Send-Key $rokuKey
         }
         else {
             Write-Err "Unknown command: '$cmd'"
