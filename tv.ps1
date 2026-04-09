@@ -35,7 +35,9 @@ function Get-TvUsers {
 
 function Save-TvUsers {
     param($Users)
-    $Users | ConvertTo-Json -Depth 5 | Set-Content -Path $USERS_FILE
+    # Ensure we save as a JSON array even with 1 or 0 items
+    $json = ConvertTo-Json -InputObject @($Users) -Depth 5
+    Set-Content -Path $USERS_FILE -Value $json
 }
 
 function Resolve-TvIp {
@@ -636,17 +638,18 @@ switch ($cmd) {
             break
         }
 
-        if ($sub -eq 'remove') {
+        if ($sub -eq 'remove' -or $sub -eq 'delete') {
             $userName = if ($Args.Count -gt 1) { $Args[1] } else { $null }
             if (-not $userName) {
-                Write-Err 'Usage: tv user remove [name]'
+                Write-Err "Usage: tv user $sub [name]"
                 break
             }
             $users = @(Get-TvUsers)
-            $match = $users | Where-Object { $_.name -eq $userName }
-            if ($match) {
-                $users = @($users | Where-Object { $_.name -ne $userName })
-                Save-TvUsers $users
+            # Find the user (case-insensitive)
+            $toKeep = @($users | Where-Object { $_.name -ne $userName })
+            
+            if ($toKeep.Count -lt $users.Count) {
+                Save-TvUsers $toKeep
                 Write-Success "Removed profile '$userName'."
             }
             else {
@@ -660,16 +663,16 @@ switch ($cmd) {
         if ($users.Count -gt 0) {
             # Header
             $hUser = "USER".PadRight(12)
-            $hIp   = "IP".PadRight(16)
+            $hIp = "IP".PadRight(16)
             $hName = "NAME".PadRight(25)
-            $hId   = "ID"
+            $hId = "ID"
             Write-Host "$hUser $hIp $hName $hId" -ForegroundColor Cyan
 
             foreach ($u in $users) {
                 $user = $u.name.PadRight(12)
-                $ip   = $u.ip.PadRight(16)
+                $ip = $u.ip.PadRight(16)
                 $name = $u.tvName.PadRight(25)
-                $id   = if ($u.deviceId) { $u.deviceId } else { "-" }
+                $id = if ($u.deviceId) { $u.deviceId } else { "-" }
                 Write-Host "$user $ip $name $id"
             }
         }
