@@ -19,9 +19,27 @@ param(
 )
 
 # -- Configuration --
-$TV_IP = '192.168.18.7'
+$CONFIG_FILE = Join-Path $env:USERPROFILE '.tv-config'
 $TV_PORT = 8060
-$BASE = "http://$($TV_IP):$($TV_PORT)"
+
+if (Test-Path $CONFIG_FILE) {
+    $TV_IP = (Get-Content $CONFIG_FILE -Raw).Trim()
+} else {
+    $TV_IP = $null
+}
+
+if ($TV_IP) {
+    $BASE = "http://$($TV_IP):$($TV_PORT)"
+} else {
+    $BASE = $null
+}
+
+function Assert-Connected {
+    if (-not $TV_IP) {
+        Write-Err 'No TV configured. Run: tv connect [IP]'
+        exit 1
+    }
+}
 
 # -- Colors & Formatting --
 function Write-Banner {
@@ -63,6 +81,12 @@ function Get-RokuData {
 function Show-Help {
     Write-Banner
     Write-Host ''
+    if ($TV_IP) {
+        Write-Host "Connected to: $TV_IP" -ForegroundColor Green
+    } else {
+        Write-Host 'No TV connected. Run: tv connect [IP]' -ForegroundColor Yellow
+    }
+    Write-Host ''
     Write-Host 'USAGE:' -ForegroundColor White
     Write-Host '  tv <command> [arguments]'
     Write-Host ''
@@ -92,9 +116,17 @@ function Show-Help {
     Write-Host '  launch [name]             Launch an app'
     Write-Host '  active                    Show active app'
     Write-Host ''
+    Write-Host 'SYSTEM:' -ForegroundColor White
+    Write-Host '  connect [IP]              Connect to a TV by IP'
+    Write-Host '  status                    Check TV connectivity'
+    Write-Host '  info                      Device information'
+    Write-Host '  remote                    Interactive remote mode'
+    Write-Host '  type [text]               Type text on screen'
+    Write-Host ''
 }
 
 function Get-DeviceInfo {
+    Assert-Connected
     $xml = Get-RokuData '/query/device-info'
     if (-not $xml) { return }
 
@@ -119,6 +151,7 @@ function Get-DeviceInfo {
 }
 
 function Get-InstalledApps {
+    Assert-Connected
     $xml = Get-RokuData '/query/apps'
     if (-not $xml) { return }
 
@@ -205,6 +238,7 @@ function Send-Text {
 }
 
 function Test-TvConnection {
+    Assert-Connected
     try {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $response = Invoke-WebRequest -Uri "$BASE/query/device-info" -UseBasicParsing -TimeoutSec 3
@@ -316,6 +350,24 @@ $cmd = if ($Command) { $Command.ToLower() } else { '' }
 switch ($cmd) {
     '' { Show-Help }
     'help' { Show-Help }
+    'connect' {
+        $ip = $Args -join ''
+        if (-not $ip) {
+            Write-Err 'Usage: tv connect [IP]'
+            break
+        }
+        # Test connection before saving
+        try {
+            $response = Invoke-WebRequest -Uri "http://$($ip):$($TV_PORT)/query/device-info" -UseBasicParsing -TimeoutSec 3
+            $xml = [xml]$response.Content
+            $name = $xml.'device-info'.'friendly-device-name'
+            Set-Content -Path $CONFIG_FILE -Value $ip -NoNewline
+            Write-Success "Connected to: $name ($ip)"
+        }
+        catch {
+            Write-Err "Could not reach a Roku TV at $ip"
+        }
+    }
     'info' { Get-DeviceInfo }
     'apps' { Get-InstalledApps }
     'active' { Get-ActiveApp }
