@@ -147,6 +147,7 @@ function Show-Help {
     Write-Host ''
     Write-Host 'SYSTEM:' -ForegroundColor White
     Write-Host '  connect [IP or alias]     Connect to a TV'
+    Write-Host '  list                      Scan network for Roku TVs'
     Write-Host '  alias [name] [IP]         Save a named TV'
     Write-Host '  alias remove [name]       Remove a saved TV'
     Write-Host '  alias                     List saved TVs'
@@ -302,6 +303,100 @@ function Invoke-VolumeSteps {
     }
 }
 
+function Find-RokuDevices {
+    Write-Info 'Scanning network for Roku TVs...'
+
+    $found = @{}
+
+    # --- Phase 1: SSDP discovery ---
+    try {
+        $ssdpAddr = '239.255.255.250'
+        $ssdpPort = 1900
+        $searchMsg = "M-SEARCH * HTTP/1.1`r`nHost: $($ssdpAddr):$($ssdpPort)`r`nMan: `"ssdp:discover`"`r`nST: roku:ecp`r`nMX: 3`r`n`r`n"
+        $msgBytes = [System.Text.Encoding]::UTF8.GetBytes($searchMsg)
+
+        $udp = New-Object System.Net.Sockets.UdpClient
+        $udp.Client.ReceiveTimeout = 3000
+        $udp.Client.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::Socket, [System.Net.Sockets.SocketOptionName]::ReuseAddress, $true)
+
+        $endpoint = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Parse($ssdpAddr), $ssdpPort)
+        $udp.Send($msgBytes, $msgBytes.Length, $endpoint) | Out-Null
+
+        $deadline = (Get-Date).AddSeconds(3)
+        while ((Get-Date) -lt $deadline) {
+            try {
+                $remoteEP = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+                $data = $udp.Receive([ref]$remoteEP)
+                $response = [System.Text.Encoding]::UTF8.GetString($data)
+                if ($response -match 'LOCATION:\s*(http://([\d\.]+):(\d+))') {
+                    $found[$Matches[2]] = $true
+                }
+            }
+            catch { break }
+        }
+        $udp.Close()
+    }
+    catch {}
+
+    # --- Phase 2: ARP fallback if SSDP found nothing ---
+    if ($found.Count -eq 0) {
+        Write-Info 'SSDP got no replies, falling back to ARP scan...'
+        $arpLines = arp -a | Select-String '^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+
+        # Filter out broadcast and multicast addresses
+        $arpLines = $arpLines | Where-Object {
+            -not ($_ -match '\.255$') -and
+            -not ($_ -match '^22[4-9]\.') -and
+            -not ($_ -match '^2[3-5]\d\.') -and
+            -not ($_ -eq '255.255.255.255')
+        }
+
+        $jobs = @()
+        foreach ($ip in $arpLines) {
+            try {
+                $client = New-Object System.Net.Sockets.TcpClient
+                $task = $client.ConnectAsync($ip, $TV_PORT)
+                $jobs += @{ IP = $ip; Task = $task; Client = $client }
+            }
+            catch {}
+        }
+
+        # Wait up to 1.5s for all probes
+        Start-Sleep -Milliseconds 1500
+
+        foreach ($j in $jobs) {
+            try {
+                if ($j.Task.IsCompleted -and -not $j.Task.IsFaulted) {
+                    $found[$j.IP] = $true
+                }
+                $j.Client.Close()
+            }
+            catch {
+                try { $j.Client.Close() } catch {}
+            }
+        }
+    }
+
+    if ($found.Count -eq 0) {
+        Write-Warn 'No Roku devices found on the network.'
+        return
+    }
+
+    Write-Host "ROKU DEVICES FOUND ($($found.Count))" -ForegroundColor Cyan
+    foreach ($ip in $found.Keys) {
+        try {
+            $resp = Invoke-WebRequest -Uri "http://$($ip):$($TV_PORT)/query/device-info" -UseBasicParsing -TimeoutSec 2
+            $xml = [xml]$resp.Content
+            $name = $xml.'device-info'.'friendly-device-name'
+            $model = $xml.'device-info'.'friendly-model-name'
+            Write-Host "$($ip.PadRight(18)) $name ($model)"
+        }
+        catch {
+            # Port 8060 open but not a Roku — skip silently
+        }
+    }
+}
+
 function Start-InteractiveRemote {
     Write-Banner
     Write-Host 'INTERACTIVE REMOTE MODE' -ForegroundColor Magenta
@@ -448,6 +543,7 @@ switch ($cmd) {
             Write-Info 'No aliases saved. Use: tv alias [name] [IP]'
         }
     }
+    'list' { Find-RokuDevices }
     'info' { Get-DeviceInfo }
     'apps' { Get-InstalledApps }
     'active' { Get-ActiveApp }
