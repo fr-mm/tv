@@ -155,6 +155,8 @@ function Show-Help {
     Write-Host 'POWER and VOLUME:' -ForegroundColor White
     Write-Host '  power                     Toggle power'
     Write-Host '  on / off                  Power on / off'
+    Write-Host '  vol set [value]           Calibrate current volume level'
+    Write-Host '  vol [value]               Set volume to absolute value'
     Write-Host '  vol+ / vol- [steps]       Volume up/down (e.g., tv vol+ 5)'
     Write-Host '  mute                      Toggle mute'
     Write-Host ''
@@ -315,6 +317,34 @@ function Test-TvConnection {
     }
 }
 
+function Get-TvVolume {
+    foreach ($u in @($TV_DATA.users)) {
+        if ($u.ip -eq $TV_IP -and $null -ne $u.PSObject.Properties['volume']) {
+            return [int]$u.volume
+        }
+    }
+    return $null
+}
+
+function Set-TvVolume {
+    param([int]$Vol)
+    $updated = $false
+    foreach ($u in @($TV_DATA.users)) {
+        if ($u.ip -eq $TV_IP) {
+            if ($null -eq $u.PSObject.Properties['volume']) {
+                $u | Add-Member -NotePropertyName volume -NotePropertyValue $Vol
+            } else {
+                $u.volume = $Vol
+            }
+            $updated = $true
+            break
+        }
+    }
+    if ($updated) {
+        Save-TvData $TV_DATA
+    }
+}
+
 function Invoke-VolumeSteps {
     param([string]$Key, [int]$Steps)
     
@@ -323,6 +353,18 @@ function Invoke-VolumeSteps {
 
     for ($i = 0; $i -lt $Steps; $i++) {
         Invoke-WebRequest -Uri "$BASE/keypress/$Key" -Method Post -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
+    }
+
+    # Track state if it's calibrated
+    $currentVol = Get-TvVolume
+    if ($null -ne $currentVol) {
+        if ($Key -eq 'VolumeUp') {
+            Set-TvVolume ($currentVol + $Steps)
+        } elseif ($Key -eq 'VolumeDown') {
+            $newVol = $currentVol - $Steps
+            if ($newVol -lt 0) { $newVol = 0 }
+            Set-TvVolume $newVol
+        }
     }
 }
 
@@ -703,6 +745,42 @@ switch ($cmd) {
     'remote' { Start-InteractiveRemote }
     'launch' { Start-App ($Args -join ' ') }
     'type' { Send-Text ($Args -join ' ') }
+    'vol' {
+        $sub = if ($Args -and $Args.Count -gt 0) { $Args[0] } else { $null }
+
+        if ($sub -eq 'set') {
+            $val = if ($Args.Count -gt 1) { [int]$Args[1] } else { -1 }
+            if ($val -ge 0) {
+                Set-TvVolume $val
+                Write-Success "Base volume set to $val"
+            } else {
+                Write-Err 'Usage: tv vol set [value]'
+            }
+        }
+        elseif ($sub -match '^\d+$') {
+            $target = [int]$sub
+            $current = Get-TvVolume
+            if ($null -eq $current) {
+                Write-Err 'Current volume unknown. Calibrate it first with: tv vol set [tv_current_volume]'
+            } else {
+                $diff = $target - $current
+                if ($diff -gt 0) {
+                    Invoke-VolumeSteps -Key 'VolumeUp' -Steps $diff
+                    Write-Success "Volume increased to $target"
+                }
+                elseif ($diff -lt 0) {
+                    Invoke-VolumeSteps -Key 'VolumeDown' -Steps $([Math]::Abs($diff))
+                    Write-Success "Volume decreased to $target"
+                }
+                else {
+                    Write-Info "Volume is already $target"
+                }
+            }
+        }
+        else {
+            Write-Err 'Usage: tv vol [value] OR tv vol set [value]'
+        }
+    }
     'vol+' {
         $steps = if ($Args -and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
         Invoke-VolumeSteps -Key 'VolumeUp' -Steps $steps
