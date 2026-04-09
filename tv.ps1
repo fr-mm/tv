@@ -62,7 +62,7 @@ function Show-Help {
     Write-Banner
     Write-Host ''
     Write-Host 'USAGE:' -ForegroundColor White
-    Write-Host '  .\roku-tv.ps1 <command> [arguments]'
+    Write-Host '  tv <command> [arguments]'
     Write-Host ''
     Write-Host 'REMOTE CONTROL:' -ForegroundColor White
     Write-Host '  up, down, left, right     Navigation'
@@ -91,10 +91,10 @@ function Show-Help {
     Write-Host '  active                    Show active app'
     Write-Host ''
     Write-Host 'EXAMPLES:' -ForegroundColor White
-    Write-Host '  .\roku-tv.ps1 power'
-    Write-Host '  .\roku-tv.ps1 launch netflix'
-    Write-Host '  .\roku-tv.ps1 vol+'
-    Write-Host '  .\roku-tv.ps1 remote'
+    Write-Host '  tv power'
+    Write-Host '  tv launch netflix'
+    Write-Host '  tv vol+'
+    Write-Host '  tv remote'
     Write-Host ''
 }
 
@@ -137,7 +137,7 @@ function Start-App {
     param([string]$AppQuery)
     
     if (-not $AppQuery) {
-        Write-Err 'Usage: .\roku-tv.ps1 launch [app-name or app-id]'
+        Write-Err 'Usage: tv launch [app-name or app-id]'
         return
     }
 
@@ -187,7 +187,7 @@ function Send-Text {
     param([string]$Text)
     
     if (-not $Text) {
-        Write-Err 'Usage: .\roku-tv.ps1 type [text]'
+        Write-Err 'Usage: tv type [text]'
         return
     }
 
