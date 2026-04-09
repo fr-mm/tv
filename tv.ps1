@@ -19,58 +19,59 @@ param(
 )
 
 # -- Configuration --
-$CONFIG_FILE = Join-Path $env:USERPROFILE '.tv-config'
-$USERS_FILE = Join-Path $env:USERPROFILE '.tv-users.json'
+$DATA_FILE = Join-Path $env:USERPROFILE '.tv.json'
 $TV_PORT = 8060
 
-function Get-TvUsers {
-    if (Test-Path $USERS_FILE) {
-        $raw = Get-Content $USERS_FILE -Raw
-        if ($raw) {
-            return ($raw | ConvertFrom-Json)
-        }
+function Get-TvData {
+    if (Test-Path $DATA_FILE) {
+        $raw = Get-Content $DATA_FILE -Raw
+        if ($raw) { return ($raw | ConvertFrom-Json) }
     }
-    return @()
+    # Migration or default
+    $users = @()
+    if (Test-Path (Join-Path $env:USERPROFILE '.tv-users.json')) {
+        $users = @(Get-Content (Join-Path $env:USERPROFILE '.tv-users.json') -Raw | ConvertFrom-Json)
+    }
+    
+    $ip = $null
+    if (Test-Path (Join-Path $env:USERPROFILE '.tv-config')) {
+        $ip = (Get-Content (Join-Path $env:USERPROFILE '.tv-config') -Raw).Trim()
+    }
+
+    return [PSCustomObject]@{
+        currentIp = $ip
+        users = $users
+    }
 }
 
-function Save-TvUsers {
-    param($Users)
-    # Ensure we save as a JSON array even with 1 or 0 items
-    $json = ConvertTo-Json -InputObject @($Users) -Depth 5
-    Set-Content -Path $USERS_FILE -Value $json
+function Save-TvData {
+    param($Data)
+    $Data | ConvertTo-Json -Depth 5 | Set-Content -Path $DATA_FILE
 }
+
+# Initialize state
+$TV_DATA = Get-TvData
+$TV_IP = $TV_DATA.currentIp
 
 function Resolve-TvIp {
     param([string]$Value)
-    # If it looks like an IP, return as-is
-    if ($Value -match '^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$') {
-        return $Value
-    }
-    # Otherwise look up user profile
-    $users = Get-TvUsers
-    foreach ($u in $users) {
-        if ($u.name -eq $Value) {
-            return $u.ip
-        }
+    if ($Value -match '^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$') { return $Value }
+    foreach ($u in @($TV_DATA.users)) {
+        if ($u.name -eq $Value) { return $u.ip }
     }
     return $null
 }
 
 function Get-TvUser {
     param([string]$Name)
-    $users = Get-TvUsers
-    foreach ($u in $users) {
+    foreach ($u in @($TV_DATA.users)) {
         if ($u.name -eq $Name) { return $u }
     }
     return $null
 }
 
-if (Test-Path $CONFIG_FILE) {
-    $TV_IP = (Get-Content $CONFIG_FILE -Raw).Trim()
-}
-else {
-    $TV_IP = $null
-}
+# State was initialized above
+
 
 if ($TV_IP) {
     $BASE = "http://$($TV_IP):$($TV_PORT)"
@@ -509,7 +510,11 @@ switch ($cmd) {
             $response = Invoke-WebRequest -Uri "http://$($ip):$($TV_PORT)/query/device-info" -UseBasicParsing -TimeoutSec 3
             $xml = [xml]$response.Content
             $name = $xml.'device-info'.'friendly-device-name'
-            Set-Content -Path $CONFIG_FILE -Value $ip -NoNewline
+            
+            # Save to consolidated data
+            $TV_DATA.currentIp = $ip
+            Save-TvData $TV_DATA
+            
             Write-Success "Connected to: $name ($ip)"
         }
         catch {
@@ -616,17 +621,19 @@ switch ($cmd) {
             }
 
             # Save user profile
-            $users = @(Get-TvUsers)
+            $users = @($TV_DATA.users)
             # Remove existing profile with same name
             $users = @($users | Where-Object { $_.name -ne $profileName })
             $newUser = [PSCustomObject]@{
-                name     = $profileName
-                ip       = $selectedIp
-                tvName   = $selectedTvName
+                name = $profileName
+                ip = $selectedIp
+                tvName = $selectedTvName
                 deviceId = $selectedDeviceId
             }
             $users += $newUser
-            Save-TvUsers $users
+            
+            $TV_DATA.users = $users
+            Save-TvData $TV_DATA
 
             Write-Host ''
             Write-Success "Profile '$profileName' created."
@@ -644,12 +651,14 @@ switch ($cmd) {
                 Write-Err "Usage: tv user $sub [name]"
                 break
             }
-            $users = @(Get-TvUsers)
+            
+            $users = @($TV_DATA.users)
             # Find the user (case-insensitive)
             $toKeep = @($users | Where-Object { $_.name -ne $userName })
             
             if ($toKeep.Count -lt $users.Count) {
-                Save-TvUsers $toKeep
+                $TV_DATA.users = $toKeep
+                Save-TvData $TV_DATA
                 Write-Success "Removed profile '$userName'."
             }
             else {
@@ -659,7 +668,7 @@ switch ($cmd) {
         }
 
         # tv user (list all)
-        $users = @(Get-TvUsers)
+        $users = @($TV_DATA.users)
         if ($users.Count -gt 0) {
             # Header
             $hUser = "USER".PadRight(12)
