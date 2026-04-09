@@ -20,19 +20,22 @@ param(
 
 # -- Configuration --
 $CONFIG_FILE = Join-Path $env:USERPROFILE '.tv-config'
-$ALIASES_FILE = Join-Path $env:USERPROFILE '.tv-aliases'
+$USERS_FILE = Join-Path $env:USERPROFILE '.tv-users.json'
 $TV_PORT = 8060
 
-function Get-TvAliases {
-    if (Test-Path $ALIASES_FILE) {
-        return (Get-Content $ALIASES_FILE -Raw | ConvertFrom-Json)
+function Get-TvUsers {
+    if (Test-Path $USERS_FILE) {
+        $raw = Get-Content $USERS_FILE -Raw
+        if ($raw) {
+            return ($raw | ConvertFrom-Json)
+        }
     }
-    return @{}
+    return @()
 }
 
-function Save-TvAliases {
-    param($Aliases)
-    $Aliases | ConvertTo-Json | Set-Content -Path $ALIASES_FILE
+function Save-TvUsers {
+    param($Users)
+    $Users | ConvertTo-Json -Depth 5 | Set-Content -Path $USERS_FILE
 }
 
 function Resolve-TvIp {
@@ -41,10 +44,22 @@ function Resolve-TvIp {
     if ($Value -match '^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$') {
         return $Value
     }
-    # Otherwise look up alias
-    $aliases = Get-TvAliases
-    $ip = $aliases.$Value
-    if ($ip) { return $ip }
+    # Otherwise look up user profile
+    $users = Get-TvUsers
+    foreach ($u in $users) {
+        if ($u.name -eq $Value) {
+            return $u.ip
+        }
+    }
+    return $null
+}
+
+function Get-TvUser {
+    param([string]$Name)
+    $users = Get-TvUsers
+    foreach ($u in $users) {
+        if ($u.name -eq $Name) { return $u }
+    }
     return $null
 }
 
@@ -146,11 +161,11 @@ function Show-Help {
     Write-Host '  active                    Show active app'
     Write-Host ''
     Write-Host 'SYSTEM:' -ForegroundColor White
-    Write-Host '  connect [IP or alias]     Connect to a TV'
+    Write-Host '  connect [IP or user]      Connect to a TV'
     Write-Host '  list                      Scan network for Roku TVs'
-    Write-Host '  alias [name] [IP]         Save a named TV'
-    Write-Host '  alias remove [name]       Remove a saved TV'
-    Write-Host '  alias                     List saved TVs'
+    Write-Host '  user create               Setup a new TV profile'
+    Write-Host '  user remove [name]        Remove a profile'
+    Write-Host '  user                      List saved profiles'
     Write-Host '  status                    Check TV connectivity'
     Write-Host '  info                      Device information'
     Write-Host '  remote                    Interactive remote mode'
@@ -480,12 +495,12 @@ switch ($cmd) {
     'connect' {
         $target = $Args -join ''
         if (-not $target) {
-            Write-Err 'Usage: tv connect [IP or alias]'
+            Write-Err 'Usage: tv connect [IP or user]'
             break
         }
         $ip = Resolve-TvIp $target
         if (-not $ip) {
-            Write-Err "Unknown alias '$target'. Use 'tv alias' to list saved TVs."
+            Write-Err "Unknown user '$target'. Use 'tv user' to list profiles."
             break
         }
         try {
@@ -499,48 +514,167 @@ switch ($cmd) {
             Write-Err "Could not reach a Roku TV at $ip"
         }
     }
-    'alias' {
+    'user' {
         $sub = if ($Args -and $Args.Count -gt 0) { $Args[0] } else { $null }
 
-        if ($sub -eq 'remove') {
-            $aliasName = if ($Args.Count -gt 1) { $Args[1] } else { $null }
-            if (-not $aliasName) {
-                Write-Err 'Usage: tv alias remove [name]'
+        if ($sub -eq 'create') {
+            # Step 1: Profile name (from arg or prompt)
+            $profileName = if ($Args.Count -gt 1) { $Args[1] } else { $null }
+            if (-not $profileName) {
+                Write-Host 'Enter a name for this profile' -ForegroundColor White
+                $profileName = Read-Host '  Name'
+            }
+            if (-not $profileName) {
+                Write-Err 'Name cannot be empty.'
                 break
             }
-            $aliases = Get-TvAliases
-            if ($aliases.$aliasName) {
-                $aliases.PSObject.Properties.Remove($aliasName)
-                Save-TvAliases $aliases
-                Write-Success "Removed alias '$aliasName'."
+
+            # Check if name already exists
+            $existing = Get-TvUser $profileName
+            if ($existing) {
+                $overwrite = Read-Host "  Profile '$profileName' already exists. Overwrite? (y/n)"
+                if ($overwrite -ne 'y') {
+                    Write-Err 'Cancelled.'
+                    break
+                }
+            }
+
+            Write-Host ''
+
+            # Step 2: Scan network and pick a TV
+            Write-Host 'Select a TV from the network' -ForegroundColor White
+            Write-Info 'Scanning...'
+
+            # Reuse discovery logic (ARP-based)
+            $tvList = @()
+            $arpLines = arp -a | Select-String '^\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+            $arpLines = $arpLines | Where-Object {
+                -not ($_ -match '\.255$') -and
+                -not ($_ -match '^22[4-9]\.') -and
+                -not ($_ -match '^2[3-5]\d\.') -and
+                -not ($_ -eq '255.255.255.255')
+            }
+
+            foreach ($ip in $arpLines) {
+                try {
+                    $resp = Invoke-WebRequest -Uri "http://$($ip):$($TV_PORT)/query/device-info" -UseBasicParsing -TimeoutSec 1
+                    $xml = [xml]$resp.Content
+                    $tvName = $xml.'device-info'.'friendly-device-name'
+                    if ($tvName) {
+                        $tvList += @{ IP = $ip; Name = $tvName }
+                    }
+                }
+                catch {}
+            }
+
+            if ($tvList.Count -eq 0) {
+                Write-Err 'No Roku TVs found on the network.'
+                break
+            }
+
+            for ($i = 0; $i -lt $tvList.Count; $i++) {
+                Write-Host "  $($i + 1)) $($tvList[$i].Name) ($($tvList[$i].IP))"
+            }
+            $tvChoice = Read-Host '  Choose'
+            $tvIdx = [int]$tvChoice - 1
+            if ($tvIdx -lt 0 -or $tvIdx -ge $tvList.Count) {
+                Write-Err 'Invalid choice.'
+                break
+            }
+            $selectedIp = $tvList[$tvIdx].IP
+            $selectedTvName = $tvList[$tvIdx].Name
+
+            Write-Host ''
+
+            # Step 3: Pick Miracast display device
+            Write-Host 'Select the Miracast display device' -ForegroundColor White
+            $displays = @(Get-PnpDevice | Where-Object {
+                    ($_.Class -eq 'Miracast' -or $_.Class -eq 'Monitor' -or $_.Class -eq 'SoftwareDevice') -and
+                    ($_.FriendlyName -like '*TV*' -or $_.FriendlyName -like '*Display*' -or $_.FriendlyName -like '*Roku*' -or $_.FriendlyName -like '*Philco*' -or $_.FriendlyName -like '*Miracast*')
+                } | Select-Object FriendlyName, InstanceId, Status)
+
+            if ($displays.Count -eq 0) {
+                Write-Warn 'No Miracast display devices found. Skipping.'
+                $selectedDeviceId = $null
             }
             else {
-                Write-Err "Alias '$aliasName' not found."
+                for ($i = 0; $i -lt $displays.Count; $i++) {
+                    Write-Host "  $($i + 1)) $($displays[$i].FriendlyName) [$($displays[$i].Status)]"
+                    Write-Host "     $($displays[$i].InstanceId)" -ForegroundColor DarkGray
+                }
+                Write-Host "  0) Skip"
+                $devChoice = Read-Host '  Choose'
+                $devIdx = [int]$devChoice - 1
+                if ($devIdx -lt 0 -or $devIdx -ge $displays.Count) {
+                    $selectedDeviceId = $null
+                }
+                else {
+                    $selectedDeviceId = $displays[$devIdx].InstanceId
+                }
+            }
+
+            # Save user profile
+            $users = @(Get-TvUsers)
+            # Remove existing profile with same name
+            $users = @($users | Where-Object { $_.name -ne $profileName })
+            $newUser = [PSCustomObject]@{
+                name     = $profileName
+                ip       = $selectedIp
+                tvName   = $selectedTvName
+                deviceId = $selectedDeviceId
+            }
+            $users += $newUser
+            Save-TvUsers $users
+
+            Write-Host ''
+            Write-Success "Profile '$profileName' created."
+            Write-Host "  TV     : $selectedTvName" -ForegroundColor DarkGray
+            Write-Host "  IP     : $selectedIp" -ForegroundColor DarkGray
+            if ($selectedDeviceId) {
+                Write-Host "  Device : $selectedDeviceId" -ForegroundColor DarkGray
             }
             break
         }
 
-        # tv alias [name] [ip]
-        if ($sub -and $Args.Count -ge 2) {
-            $aliasName = $Args[0]
-            $aliasIp = $Args[1]
-            $aliases = Get-TvAliases
-            $aliases | Add-Member -NotePropertyName $aliasName -NotePropertyValue $aliasIp -Force
-            Save-TvAliases $aliases
-            Write-Success "Saved alias '$aliasName' -> $aliasIp"
+        if ($sub -eq 'remove') {
+            $userName = if ($Args.Count -gt 1) { $Args[1] } else { $null }
+            if (-not $userName) {
+                Write-Err 'Usage: tv user remove [name]'
+                break
+            }
+            $users = @(Get-TvUsers)
+            $match = $users | Where-Object { $_.name -eq $userName }
+            if ($match) {
+                $users = @($users | Where-Object { $_.name -ne $userName })
+                Save-TvUsers $users
+                Write-Success "Removed profile '$userName'."
+            }
+            else {
+                Write-Err "Profile '$userName' not found."
+            }
             break
         }
 
-        # tv alias (list all)
-        $aliases = Get-TvAliases
-        $props = $aliases.PSObject.Properties | Where-Object { $_.MemberType -eq 'NoteProperty' }
-        if ($props) {
-            foreach ($p in $props) {
-                Write-Host "$($p.Name.PadRight(15)) : $($p.Value)"
+        # tv user (list all)
+        $users = @(Get-TvUsers)
+        if ($users.Count -gt 0) {
+            # Header
+            $hUser = "USER".PadRight(12)
+            $hIp   = "IP".PadRight(16)
+            $hName = "NAME".PadRight(25)
+            $hId   = "ID"
+            Write-Host "$hUser $hIp $hName $hId" -ForegroundColor Cyan
+
+            foreach ($u in $users) {
+                $user = $u.name.PadRight(12)
+                $ip   = $u.ip.PadRight(16)
+                $name = $u.tvName.PadRight(25)
+                $id   = if ($u.deviceId) { $u.deviceId } else { "-" }
+                Write-Host "$user $ip $name $id"
             }
         }
         else {
-            Write-Info 'No aliases saved. Use: tv alias [name] [IP]'
+            Write-Info 'No profiles saved. Use: tv user create'
         }
     }
     'list' { Find-RokuDevices }
