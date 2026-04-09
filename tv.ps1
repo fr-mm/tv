@@ -45,7 +45,7 @@ function Get-TvData {
 
     return [PSCustomObject]@{
         currentIp = $ip
-        users = $users
+        users     = $users
     }
 }
 
@@ -180,6 +180,10 @@ function Show-Help {
     Write-Host '  info                      Device information'
     Write-Host '  remote                    Interactive remote mode'
     Write-Host '  type [text]               Type text on screen'
+    Write-Host ''
+    Write-Host 'DISPLAY LAYOUT:' -ForegroundColor White
+    Write-Host '  pair                      Extend PC screen to TV'
+    Write-Host '  pair off                  Disconnect external display'
     Write-Host ''
 }
 
@@ -333,7 +337,8 @@ function Set-TvVolume {
         if ($u.ip -eq $TV_IP) {
             if ($null -eq $u.PSObject.Properties['volume']) {
                 $u | Add-Member -NotePropertyName volume -NotePropertyValue $Vol
-            } else {
+            }
+            else {
                 $u.volume = $Vol
             }
             $updated = $true
@@ -360,7 +365,8 @@ function Invoke-VolumeSteps {
     if ($null -ne $currentVol) {
         if ($Key -eq 'VolumeUp') {
             Set-TvVolume ($currentVol + $Steps)
-        } elseif ($Key -eq 'VolumeDown') {
+        }
+        elseif ($Key -eq 'VolumeDown') {
             $newVol = $currentVol - $Steps
             if ($newVol -lt 0) { $newVol = 0 }
             Set-TvVolume $newVol
@@ -672,9 +678,9 @@ switch ($cmd) {
             # Remove existing profile with same name
             $users = @($users | Where-Object { $_.name -ne $profileName })
             $newUser = [PSCustomObject]@{
-                name = $profileName
-                ip = $selectedIp
-                tvName = $selectedTvName
+                name     = $profileName
+                ip       = $selectedIp
+                tvName   = $selectedTvName
                 deviceId = $selectedDeviceId
             }
             $users += $newUser
@@ -738,6 +744,17 @@ switch ($cmd) {
         }
     }
     'list' { Find-RokuDevices }
+    'pair' {
+        $sub = if ($Args -and $Args.Count -gt 0) { $Args[0].ToLower() } else { '' }
+        if ($sub -eq 'off') {
+            Write-Info 'Disconnecting external display...'
+            Start-Process 'displayswitch.exe' -ArgumentList '/internal'
+        }
+        else {
+            Write-Info 'Opening Cast menu. Please select your TV...'
+            Start-Process "ms-settings-connectabledevices:devicediscovery"
+        }
+    }
     'info' { Get-DeviceInfo }
     'apps' { Get-InstalledApps }
     'active' { Get-ActiveApp }
@@ -753,7 +770,8 @@ switch ($cmd) {
             if ($val -ge 0) {
                 Set-TvVolume $val
                 Write-Success "Base volume set to $val"
-            } else {
+            }
+            else {
                 Write-Err 'Usage: tv vol set [value]'
             }
         }
@@ -762,7 +780,8 @@ switch ($cmd) {
             $current = Get-TvVolume
             if ($null -eq $current) {
                 Write-Err 'Current volume unknown. Calibrate it first with: tv vol set [tv_current_volume]'
-            } else {
+            }
+            else {
                 $diff = $target - $current
                 if ($diff -gt 0) {
                     Invoke-VolumeSteps -Key 'VolumeUp' -Steps $diff
