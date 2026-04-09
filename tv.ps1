@@ -25,12 +25,17 @@ $TV_PORT = 8060
 function Get-TvData {
     if (Test-Path $DATA_FILE) {
         $raw = Get-Content $DATA_FILE -Raw
-        if ($raw) { return ($raw | ConvertFrom-Json) }
+        if ($raw) { 
+            $data = ($raw | ConvertFrom-Json)
+            # Filter out nulls or objects without names
+            $data.users = @($data.users | Where-Object { $null -ne $_ -and $null -ne $_.name -and $_.name -ne "" })
+            return $data
+        }
     }
     # Migration or default
     $users = @()
     if (Test-Path (Join-Path $env:USERPROFILE '.tv-users.json')) {
-        $users = @(Get-Content (Join-Path $env:USERPROFILE '.tv-users.json') -Raw | ConvertFrom-Json)
+        $users = @(Get-Content (Join-Path $env:USERPROFILE '.tv-users.json') -Raw | ConvertFrom-Json | Where-Object { $null -ne $_ -and $null -ne $_.name -and $_.name -ne "" })
     }
     
     $ip = $null
@@ -678,9 +683,10 @@ switch ($cmd) {
             Write-Host "$hUser $hIp $hName $hId" -ForegroundColor Cyan
 
             foreach ($u in $users) {
-                $user = $u.name.PadRight(12)
-                $ip = $u.ip.PadRight(16)
-                $name = $u.tvName.PadRight(25)
+                if ($null -eq $u -or -not $u.name) { continue }
+                $user = if ($u.name) { $u.name.PadRight(12) } else { "".PadRight(12) }
+                $ip = if ($u.ip) { $u.ip.PadRight(16) } else { "".PadRight(16) }
+                $name = if ($u.tvName) { $u.tvName.PadRight(25) } else { "".PadRight(25) }
                 $id = if ($u.deviceId) { $u.deviceId } else { "-" }
                 Write-Host "$user $ip $name $id"
             }
