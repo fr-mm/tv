@@ -79,7 +79,7 @@ function Show-Help {
     Write-Host 'POWER and VOLUME:' -ForegroundColor White
     Write-Host '  power                     Toggle power'
     Write-Host '  on / off                  Power on / off'
-    Write-Host '  vol+ / vol-               Volume up / down'
+    Write-Host '  vol+ / vol- [steps]       Volume up/down (e.g., tv vol+ 5)'
     Write-Host '  mute                      Toggle mute'
     Write-Host ''
     Write-Host 'TV and INPUTS:' -ForegroundColor White
@@ -225,6 +225,19 @@ function Test-TvConnection {
     }
 }
 
+function Invoke-VolumeSteps {
+    param([string]$Key, [int]$Steps)
+    
+    if ($Steps -le 0) { $Steps = 1 }
+    if ($Steps -gt 50) { $Steps = 50 } # cap at 50 to prevent runaways
+
+    Write-Info "Sending $Key $Steps times..."
+    for ($i = 0; $i -lt $Steps; $i++) {
+        Invoke-WebRequest -Uri "$BASE/keypress/$Key" -Method Post -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
+    }
+    Write-Success "Volume adjusted."
+}
+
 function Start-InteractiveRemote {
     Write-Banner
     Write-Host 'INTERACTIVE REMOTE MODE' -ForegroundColor Magenta
@@ -312,6 +325,14 @@ switch ($cmd) {
     'remote' { Start-InteractiveRemote }
     'launch' { Start-App ($Args -join ' ') }
     'type' { Send-Text ($Args -join ' ') }
+    'vol+' {
+        $steps = if ($Args-and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        Invoke-VolumeSteps -Key 'VolumeUp' -Steps $steps
+    }
+    'vol-' {
+        $steps = if ($Args-and $Args[0] -match '^\d+$') { [int]$Args[0] } else { 1 }
+        Invoke-VolumeSteps -Key 'VolumeDown' -Steps $steps
+    }
     default {
         if ($keyMap.ContainsKey($cmd)) {
             $rokuKey = $keyMap[$cmd]
